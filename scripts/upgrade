@@ -8,7 +8,7 @@ source _common.sh
 source /usr/share/yunohost/helpers
 
 #=================================================
-# STOP SERVICES (node_modules and venv are about to be replaced)
+# STOP SERVICES
 #=================================================
 
 ynh_systemctl --service="$app" --action=stop
@@ -33,8 +33,7 @@ domain=$(ynh_app_setting_get --key=domain)
 
 ynh_script_progression "Upgrading source files..."
 
-# venv/, node_modules trees and the built dashboard are reproducible, not
-# user data: wipe and rebuild them, keep everything else (--keep).
+# venv/, node_modules and the built dashboard are reproducible, not user data: wipe and rebuild.
 ynh_setup_source --dest_dir="$install_dir" --keep="venv dashboard/node_modules render-service/node_modules remotion/node_modules env output uploads requirements-cpu.txt"
 
 # Symlinks into data_dir may not survive the source swap; make them absolute.
@@ -68,16 +67,11 @@ chown -R "$app:$app" "$install_dir/venv"
 #=================================================
 
 ynh_script_progression "Rebuilding the dashboard..."
-# [local box patch] with a local OpenAI-compatible LLM configured, clipping
-# needs no Gemini/Upload-Post key: only block processing when no LLM AND no
-# gemini key. (Upload-Post remains available in Settings for auto-posting.)
+# Local patch: with a local OpenAI-compatible LLM configured, clipping needs no Gemini/Upload-Post key.
 sed -i "s/const keysMissing = !billingEnabled \&\& (!geminiOk || !uploadPostKey);/const keysMissing = !billingEnabled \&\& !geminiOk;/" "$install_dir/dashboard/src/App.jsx"
 
-# Upload limit: upstream hardcodes MAX_FILE_SIZE_MB=2048 and a stale "500MB"
-# UI label. Raise the backend cap to 4 GB and fix the label to match (nginx
-# client_max_body_size in conf/nginx.conf matches). NB: if the domain sits
-# behind Cloudflare's proxy, their plan-level body cap applies first (Free:
-# 100MB); grey-cloud the record for big uploads.
+# Local patch: 4 GB upload cap (backend + UI label; nginx client_max_body_size matches).
+# Behind Cloudflare's proxy their plan cap applies first (Free: 100MB); grey-cloud for big uploads.
 sed -i "s/^MAX_FILE_SIZE_MB = 2048.*/MAX_FILE_SIZE_MB = 4096  # 4GB limit (package patch)/" "$install_dir/app.py"
 sed -i "s/MP4, MOV up to 500MB/MP4, MOV up to 4GB/" "$install_dir/dashboard/src/components/MediaInput.jsx"
 sed -i "s/Keep files under 500\./Keep files under 4GB./" "$install_dir/dashboard/src/components/ClipTutorial.jsx"
@@ -88,9 +82,7 @@ ynh_exec_as_app env HOME="$data_dir" \
 	npm --prefix "$install_dir/dashboard" run build
 
 ynh_script_progression "Rebuilding the Remotion render service..."
-# Upstream's render-service lockfile pins an older Remotion than the un-locked
-# remotion/ project resolves to; the skew breaks the startup bundle on new
-# exports (Error: export 'Interactive' ... was not found in 'remotion').
+# render-service lockfile pins an older Remotion than remotion/ resolves to; the skew breaks exports.
 # Install remotion/ FIRST, then pin render-service to the exact version it got.
 ynh_exec_as_app env HOME="$data_dir" \
 	npm --prefix "$install_dir/remotion" install --no-audit --no-fund
@@ -105,7 +97,7 @@ ynh_exec_as_app env HOME="$data_dir" \
 chown -R "$app:$app" "$install_dir"
 
 #=================================================
-# CONFIG (re-render from the new package's templates)
+# CONFIGURATION
 #=================================================
 
 ynh_script_progression "Adding system configuration..."
@@ -116,11 +108,7 @@ chown "$app:$app" "$install_dir/env"
 
 ynh_config_add_systemd
 ynh_config_add_systemd --service="$app-render" --template=systemd-render.service
-# nginx (www-data) serves dashboard/dist directly: the install_dir itself is
-# 0750 (app-only) by YunoHost convention, so grant *traverse* (o+x, not o+r)
-# on the path to dist and make dist world-readable. Without this, try_files
-# silently falls through to the backend and the portal tile shows
-# {"detail":"Not Found"}.
+# nginx needs traverse on the 0750 install_dir and readable dist; without it try_files falls to the backend.
 chmod o+x "$install_dir" "$install_dir/dashboard" 2>/dev/null || true
 chmod -R a+rX "$install_dir/dashboard/dist" 2>/dev/null || true
 
@@ -146,8 +134,7 @@ ynh_systemctl --service="$app" --action=start --log_path=systemd --wait_until="U
 
 ynh_app_setting_set --key=final_path --value="$final_path"
 
-# Tile logo for the SSO portal + admin UI (supported override for
-# non-catalog apps: <app>.png in the applogos dir).
+# Tile logo for portal + admin UI: <app>.png in the applogos dir (supported non-catalog override).
 if [ -f "$YNH_APP_BASEDIR/doc/logo.png" ]; then
     cp "$YNH_APP_BASEDIR/doc/logo.png" "/usr/share/yunohost/applogos/$app.png"
     yunohost user permission update "$app.main" --logo "/usr/share/yunohost/applogos/$app.png" || true

@@ -7,8 +7,7 @@
 source _common.sh
 source /usr/share/yunohost/helpers
 
-# OpenShorts' dashboard and backend speak absolute paths (/api, /videos...),
-# so a subpath install half-works. Refuse it here, the path everyone takes.
+# Dashboard/backend speak absolute paths (/api, /videos...): refuse subpath installs.
 if [ "${path:-/}" != "/" ]; then
 	ynh_die "OpenShorts must be installed at the root of a domain (path=/): the app uses absolute URLs internally."
 fi
@@ -37,21 +36,19 @@ chown -R "$app:$app" "$install_dir" "$data_dir"
 # no world access: CI flags world-readable install dirs
 chmod -R o-rwx "$install_dir"
 
-# The app writes uploads/ and output/ relative to its cwd (= install_dir,
-# where uvicorn's main.py lives). Symlink them into the backed-up data_dir.
+# The app writes uploads/output relative to its cwd (install_dir): symlink into the backed-up data_dir.
 ln -sfn "$data_dir/output" "$install_dir/output"
 ln -sfn "$data_dir/uploads" "$install_dir/uploads"
 chown -h "$app:$app" "$install_dir/output" "$install_dir/uploads"
 
 #=================================================
-# APP RUNNING SCRIPTS (Python venv)
+# PYTHON VENV
 #=================================================
 
 ynh_script_progression "Creating the Python virtualenv (this takes a few minutes)..."
 
 python3 -m venv "$install_dir/venv"
-# CPU-only torch first: the default PyPI wheel drags ~2 GB of CUDA libraries
-# this box will never use. Then the rest of the pins from PyPI.
+# CPU-only torch first: the default PyPI wheel drags ~2 GB of unused CUDA libs.
 "$install_dir/venv/bin/pip" install --no-cache-dir --upgrade pip
 "$install_dir/venv/bin/pip" install --no-cache-dir \
 	--index-url https://download.pytorch.org/whl/cpu \
@@ -63,36 +60,27 @@ rm -f "$install_dir/requirements-cpu.txt"
 chown -R "$app:$app" "$install_dir/venv"
 
 #=================================================
-# NODE BUILD (dashboard static + render service)
+# NODE BUILD
 #=================================================
 
-# [local box patch] with a local OpenAI-compatible LLM configured, clipping
-# needs no Gemini/Upload-Post key: only block processing when no LLM AND no
-# gemini key. (Upload-Post remains available in Settings for auto-posting.)
+# Local patch: with a local OpenAI-compatible LLM configured, clipping needs no Gemini/Upload-Post key.
 sed -i "s/const keysMissing = !billingEnabled \&\& (!geminiOk || !uploadPostKey);/const keysMissing = !billingEnabled \&\& !geminiOk;/" "$install_dir/dashboard/src/App.jsx"
 
-# Upload limit: upstream hardcodes MAX_FILE_SIZE_MB=2048 and a stale "500MB"
-# UI label. Raise the backend cap to 4 GB and fix the label to match (nginx
-# client_max_body_size in conf/nginx.conf matches). NB: if the domain sits
-# behind Cloudflare's proxy, their plan-level body cap applies first (Free:
-# 100MB); grey-cloud the record for big uploads.
+# Local patch: 4 GB upload cap (backend + UI label; nginx client_max_body_size matches).
+# Behind Cloudflare's proxy their plan cap applies first (Free: 100MB); grey-cloud for big uploads.
 sed -i "s/^MAX_FILE_SIZE_MB = 2048.*/MAX_FILE_SIZE_MB = 4096  # 4GB limit (package patch)/" "$install_dir/app.py"
 sed -i "s/MP4, MOV up to 500MB/MP4, MOV up to 4GB/" "$install_dir/dashboard/src/components/MediaInput.jsx"
 sed -i "s/Keep files under 500\./Keep files under 4GB./" "$install_dir/dashboard/src/components/ClipTutorial.jsx"
 
 ynh_script_progression "Building the dashboard (npm ci + vite build)..."
-# npm ci runs as the app user with HOME in data_dir (npm cache must be
-# writable). --ignore-scripts skips optional postinstall downloads not needed
-# for the static build; VITE_API_URL='' bakes same-origin relative API calls.
+# npm ci as app user with writable HOME (npm cache); VITE_API_URL='' bakes same-origin API calls.
 ynh_exec_as_app env HOME="$data_dir" VITE_API_URL="" \
 	npm --prefix "$install_dir/dashboard" ci --ignore-scripts --no-audit --no-fund
 ynh_exec_as_app env HOME="$data_dir" \
 	npm --prefix "$install_dir/dashboard" run build
 
 ynh_script_progression "Building the Remotion render service..."
-# Upstream's render-service lockfile pins an older Remotion than the un-locked
-# remotion/ project resolves to; the skew breaks the startup bundle on new
-# exports (Error: export 'Interactive' ... was not found in 'remotion').
+# render-service lockfile pins an older Remotion than remotion/ resolves to; the skew breaks exports.
 # Install remotion/ FIRST, then pin render-service to the exact version it got.
 ynh_exec_as_app env HOME="$data_dir" \
 	npm --prefix "$install_dir/remotion" install --no-audit --no-fund
@@ -105,12 +93,11 @@ ynh_exec_as_app env HOME="$data_dir" \
 chown -R "$app:$app" "$install_dir"
 
 #=================================================
-# MODEL PRE-DOWNLOAD (Whisper + YOLO)
+# MODEL PRE-DOWNLOAD
 #=================================================
 
 ynh_script_progression "Pre-downloading the $whisper_model Whisper model and YOLO weights..."
-# Fetched at job time otherwise, where a slow mirror looks like a hung job.
-# HF_HOME keeps the model in data_dir so upgrades and restores don't refetch.
+# Fetched at job time otherwise, where a slow mirror looks like a hung job; HF_HOME keeps models in data_dir.
 cd "$install_dir"
 ynh_exec_as_app env HF_HOME="$data_dir/.cache/huggingface" \
 	"$install_dir/venv/bin/python" -c "from faster_whisper import WhisperModel; WhisperModel('$whisper_model', device='cpu', compute_type='int8')"
@@ -130,8 +117,7 @@ chown "$app:$app" "$install_dir/env"
 
 ynh_config_add_systemd
 ynh_config_add_systemd --service="$app-render" --template=systemd-render.service
-# nginx (www-data) serves dashboard/dist via group, never world bits —
-# CI flags world-readable install dirs.
+# nginx serves dashboard/dist via group, never world bits: CI flags world-readable install dirs.
 chgrp -R www-data "$install_dir" "$install_dir/dashboard"
 chmod g+x "$install_dir" "$install_dir/dashboard"
 chgrp -R www-data "$install_dir/dashboard/dist"
@@ -148,8 +134,7 @@ ynh_script_progression "Starting OpenShorts services..."
 ynh_systemctl --service="$app-render" --action=start --log_path=systemd --wait_until="Listening on port"
 ynh_systemctl --service="$app" --action=start --log_path=systemd --wait_until="Uvicorn running"
 
-# Tile logo for the SSO portal + admin UI (supported override for
-# non-catalog apps: <app>.png in the applogos dir).
+# Tile logo for portal + admin UI: <app>.png in the applogos dir (supported non-catalog override).
 if [ -f "$YNH_APP_BASEDIR/doc/logo.png" ]; then
     cp "$YNH_APP_BASEDIR/doc/logo.png" "/usr/share/yunohost/applogos/$app.png"
     yunohost user permission update "$app.main" --logo "/usr/share/yunohost/applogos/$app.png" || true

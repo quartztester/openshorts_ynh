@@ -1,5 +1,42 @@
 # Administering OpenShorts
 
+## Prerequisites & hardware reality
+
+- **amd64 only** (mediapipe has no aarch64 wheel at the pinned version).
+- **~4 GB free disk** for the venv + node builds, plus the Whisper model
+  (~0.5–3 GB by size). `ram.build` peaks around 3 GB during install.
+- CPU-only: expect **5–8 minutes of processing per 8 minutes of source
+  video** (upstream's own estimate).
+- The LLM endpoint must be reachable **from the server**, not from your
+  browser. A local Ollama on another box works; a laptop-only Ollama does not.
+- Must be installed at the **root of a domain** (path `/`). Uploads go
+  through YunoHost SSO, so install with a permission group you belong to.
+
+## Install-time questions
+
+| Question | Notes |
+|---|---|
+| LLM base URL | OpenAI-compatible endpoint, e.g. `http://ollama:11434/v1`. Leave empty to use Gemini only. |
+| LLM model | Model name on that server (e.g. `qwen2.5:14b`). |
+| LLM API key | Only if the server checks one. |
+| Gemini API key | Optional; needed for layout picking / silent videos. |
+| Whisper model | `small` default (~1 GB RAM at int8); `medium`/`large-v3` need more. |
+
+## Local patches (vs. upstream)
+
+This package is not vanilla upstream; it carries deliberate deltas that
+survive upgrades. When bumping the pinned source commit, re-verify each:
+
+- `patches/main.patch` — long-audio transcription is span-chunked at VAD
+  silence gaps (`TRANSCRIBE_SPAN_MINUTES`, default 20). Upstream computes the
+  log-Mel spectrogram of the whole file in one STFT call: multi-hour uploads
+  peaked at 7–9 GB and the kernel OOM killer killed the service (once taking
+  MariaDB with it). Paired with `MemoryMax=10G` in the systemd unit.
+- `scripts/install`/`scripts/upgrade` sed patches — 4 GB upload cap
+  (backend + UI label + nginx body size; remember Cloudflare's plan cap
+  applies first when proxied), and the key-gate fix so a local
+  OpenAI-compatible LLM needs no Gemini/Upload-Post key.
+
 ## First steps after install
 
 1. Log in through SSO and open **Clip Generator**.
@@ -8,6 +45,7 @@
    CPU-minutes.
 3. Confirm the job log shows the transcript step passing; that proves the
    Whisper model and the LLM endpoint are both healthy.
+4. Jobs are processed one at a time on CPU — don't queue a marathon.
 
 ## Ports
 

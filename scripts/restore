@@ -4,6 +4,7 @@
 # IMPORT GENERIC HELPERS
 #=================================================
 
+# Keep this path for calling _common.sh inside the execution's context of backup and restore scripts
 source ../settings/scripts/_common.sh
 source /usr/share/yunohost/helpers
 
@@ -73,13 +74,9 @@ ynh_config_add_systemd
 ynh_config_add_systemd --service="$app-render" --template=systemd-render.service
 
 if [ -d "/etc/nginx/conf.d/$domain.d" ]; then
-	# nginx (www-data) serves dashboard/dist directly: the install_dir itself is
-# 0750 (app-only) by YunoHost convention, so grant *traverse* (o+x, not o+r)
-# on the path to dist and make dist world-readable. Without this, try_files
-# silently falls through to the backend and the portal tile shows
-# {"detail":"Not Found"}.
-chmod o+x "$install_dir" "$install_dir/dashboard" 2>/dev/null || true
-chmod -R a+rX "$install_dir/dashboard/dist" 2>/dev/null || true
+	# nginx needs traverse on the 0750 install_dir and readable dist; without it try_files falls to the backend.
+	chmod o+x "$install_dir" "$install_dir/dashboard" 2>/dev/null || true
+	chmod -R a+rX "$install_dir/dashboard/dist" 2>/dev/null || true
 
 ynh_config_add_nginx
 fi
@@ -90,11 +87,12 @@ fi
 
 ynh_script_progression "Restarting OpenShorts services..."
 
+systemctl enable "$app" --quiet
+systemctl enable "$app-render" --quiet
 ynh_systemctl --service="$app-render" --action=start --log_path=systemd --wait_until="Listening on port"
 ynh_systemctl --service="$app" --action=start --log_path=systemd --wait_until="Uvicorn running"
 
-# Tile logo for the SSO portal + admin UI (supported override for
-# non-catalog apps: <app>.png in the applogos dir).
+# Tile logo for portal + admin UI: <app>.png in the applogos dir (supported non-catalog override).
 if [ -f "$YNH_APP_BASEDIR/doc/logo.png" ]; then
     cp "$YNH_APP_BASEDIR/doc/logo.png" "/usr/share/yunohost/applogos/$app.png"
     yunohost user permission update "$app.main" --logo "/usr/share/yunohost/applogos/$app.png" || true

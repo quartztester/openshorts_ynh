@@ -4,6 +4,7 @@
 # IMPORT GENERIC HELPERS
 #=================================================
 
+# Keep this path for calling _common.sh inside the execution's context of backup and restore scripts
 source ../settings/scripts/_common.sh
 source /usr/share/yunohost/helpers
 
@@ -11,13 +12,16 @@ source /usr/share/yunohost/helpers
 # INITIALIZE AND STORE FILES TO BACK UP
 #=================================================
 
-# Jobs (transcripts, clips), uploads, model caches, npm cache — the only
-# irreducible state. venv/ and node_modules are rebuilt by the scripts.
+# Jobs, uploads and model caches are the only irreducible state; venv/ and node_modules are rebuilt.
 ynh_backup "$data_dir"
 
 # Per-instance env (LLM/Gemini keys) + both systemd units.
 ynh_backup "$install_dir/env"
 ynh_backup "/etc/systemd/system/$app.service"
 ynh_backup "/etc/systemd/system/$app-render.service"
+
+#=================================================
+# END OF SCRIPT
+#=================================================
 
 ynh_print_info "Backup of $app prepared"

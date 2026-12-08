@@ -7,3 +7,6 @@ test_format = 1.0
     # on subpath moves, and the port-clash bug makes multi-instance flaky
     # upstream — keep to the single-instance path CI can rely on.
     exclude = ["install.subdir", "change_url"]
+
+    [default.test_upgrade_from."18fd59c"]
+        name = "2026.10.10~ynh8"
