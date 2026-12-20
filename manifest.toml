@@ -100,3 +100,4 @@ ram.runtime = "2G"
         # sha256 and manifest version together when updating.
         url = "https://github.com/mutonby/openshorts/archive/1ceb57d77d0429a8f526797287b3529757b31055.tar.gz"
         sha256 = "7f6a740aab7b89b620d0ae67b1844b40c1703c887decd9f4dd598b10308beeeb"
+        autoupdate.strategy = "latest_github_commit"
